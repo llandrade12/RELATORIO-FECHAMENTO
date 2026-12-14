@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Fechamento — Painel de Empréstimos</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="css/app.css">
+    <script>
+        (function () { const t = localStorage.getItem('tema'); if (t) document.documentElement.dataset.theme = t; })();
+    </script>
+</head>
+<body>
+<div id="app">
+    <aside class="side">
+        <div class="brand">
+            <svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true"><rect x="1" y="1" width="30" height="30" rx="6" fill="#0b1f3a" stroke="rgba(255,255,255,.12)" stroke-width="2"/><path d="M9 22V10h10M9 16h7" stroke="#c8961e" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/><circle cx="22" cy="21" r="2.5" fill="#fff"/></svg>
+            <span class="wordmark">Fecha<b>mento</b></span>
+        </div>
+        <nav id="nav"></nav>
+        <div class="foot">
+            <button type="button" id="btnTema"><svg class="ic" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg><span>Tema claro/escuro</span></button>
+            <span id="refInfo" style="padding: 0 8px; opacity: .8;"></span>
+        </div>
+    </aside>
+
+    <div class="main">
+        <header class="top">
+            <div class="titulo">
+                <h1 id="pgTitulo">Painel</h1>
+                <span class="badge-corte" id="badgeCorte" hidden><i></i><span></span></span>
+            </div>
+            <button class="btn" type="button" onclick="window.print()" id="btnImprimir" hidden>
+                <svg class="ic" viewBox="0 0 24 24"><path d="M6 9V3h12v6M6 18H4v-7h16v7h-2M8 14h8v7H8z"/></svg>Imprimir
+            </button>
+            <button class="btn pri" type="button" id="btnExcel" hidden>
+                <svg class="ic" viewBox="0 0 24 24"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v3h16v-3"/></svg>Extrair em Excel
+            </button>
+        </header>
+
+        <div class="filters" id="filtros" hidden>
+            <div class="fgroup">
+                <label for="fEstado">Estado</label>
+                <select class="ctl" id="fEstado"></select>
+            </div>
+            <div class="fgroup">
+                <label>Base</label>
+                <div class="seg" id="fBase">
+                    <button type="button" data-v="todas">Atual + Histórico</button>
+                    <button type="button" data-v="atual">Planilha Atual</button>
+                    <button type="button" data-v="historico">Histórico</button>
+                </div>
+            </div>
+            <div class="fgroup">
+                <label for="fPeriodo">Período</label>
+                <select class="ctl" id="fPeriodo"></select>
+            </div>
+            <div class="fgroup">
+                <label>Fechamento</label>
+                <div class="seg" id="fCorte">
+                    <button type="button" data-v="9">Dia 9</button>
+                    <button type="button" data-v="11">Dia 11</button>
+                    <button type="button" data-v="12">Dia 12</button>
+                    <button type="button" data-v="outro">Outro</button>
+                    <input type="number" min="1" max="31" id="fCorteOutro" aria-label="Outro dia de corte" hidden>
+                </div>
+            </div>
+        </div>
+
+        <main class="content" id="conteudo"></main>
+    </div>
+</div>
+
+<input type="file" id="fileInput" accept=".xlsx,.xls,.xlsm,.xlsb" multiple hidden>
+<div class="loading" id="loading">Lendo planilhas…</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script src="js/mapa-brasil.js"></script>
+<script src="js/calculos.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
