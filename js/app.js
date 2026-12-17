@@ -37,7 +37,8 @@
     const PAGINAS = [
         { grupo: 'Visão geral', itens: [
             { id: 'painel', nome: 'Painel', icone: '<path d="M4 4h7v7H4zM13 4h7v4h-7zM13 10h7v10h-7zM4 13h7v7H4z"/>' },
-            { id: 'regiao', nome: 'Por região', icone: '<path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2zM9 4v14M15 6v14"/>' }
+            { id: 'regiao', nome: 'Por região', icone: '<path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2zM9 4v14M15 6v14"/>' },
+            { id: 'porplanilha', nome: 'Por planilha', icone: '<path d="M4 4h16v16H4zM4 9h16M4 14.5h16M10 9v11"/>' }
         ] },
         { grupo: 'Fechamento', itens: [
             { id: 'mensal', nome: 'Por mês', icone: '<path d="M4 6h16v14H4zM4 10h16M8 3v5M16 3v5"/>' },
@@ -56,7 +57,8 @@
         corteOutro: false,
         metricaMapa: 'emprestado',
         dataRef: new Date(),
-        busca: ''
+        busca: '',
+        planilha: ''
     };
     const charts = {};
 
@@ -76,6 +78,8 @@
     const perLongo = p => { const [a, m] = p.split('-'); return `${MESES_LONGOS[+m - 1]} de ${a}`; };
     const sinal = v => v > 0 ? 'pos' : (v < 0 ? 'neg' : '');
     const css = nome => getComputedStyle(document.documentElement).getPropertyValue(nome).trim();
+    const nomeCurto = n => n.replace(/\s*\((version )?\d+\)/gi, '').replace(/\s+/g, ' ').trim() || n;
+    const planilhaAberta = () => S.pagina === 'porplanilha' && S.arquivos.find(a => a.id === S.planilha);
     const nomeUf = uf => (window.MAPA_BR.ESTADOS.find(e => e.uf === uf) || {}).nome || 'Sem estado';
     const icone = d => `<svg class="ic" viewBox="0 0 24 24">${d}</svg>`;
 
@@ -170,8 +174,9 @@
     }
 
     function contratos({ ignorarUf = false } = {}) {
-        const f = S.filtro;
+        const f = S.filtro, aberta = planilhaAberta();
         return S.arquivos
+            .filter(a => !aberta || a === aberta)
             .filter(a => ignorarUf || !f.uf || a.uf === f.uf)
             .flatMap(a => a.contratos)
             .filter(c => f.base === 'todas' || c.base === f.base);
@@ -219,8 +224,9 @@
 
     function descricaoFiltro() {
         const f = S.filtro;
-        const partes = [];
-        partes.push(f.uf ? nomeUf(f.uf) : 'Todos os estados');
+        const partes = [], aberta = planilhaAberta();
+        if (aberta) partes.push(nomeCurto(aberta.nome));
+        else partes.push(f.uf ? nomeUf(f.uf) : 'Todos os estados');
         partes.push({ todas: 'Atual + Histórico', atual: 'Planilha Atual', historico: 'Histórico' }[f.base]);
         partes.push(!f.periodo ? 'todos os períodos' : (f.periodo.startsWith('ano:') ? 'ano ' + f.periodo.slice(4) : perLongo(f.periodo)));
         return partes.join(' · ');
@@ -248,9 +254,11 @@
             return;
         }
 
+        const aberta = S.arquivos.find(a => a.id === S.planilha);
+        if (!aberta || (S.filtro.uf && aberta.uf !== S.filtro.uf)) S.planilha = '';
         renderFiltros();
         $('badgeCorte').querySelector('span').textContent = `Fechamento até dia ${S.filtro.corte}`;
-        const fn = { painel: paginaPainel, regiao: paginaRegiao, mensal: paginaMensal, diario: paginaDiario, carteira: paginaCarteira, planilhas: paginaPlanilhas }[S.pagina] || paginaPainel;
+        const fn = { painel: paginaPainel, regiao: paginaRegiao, porplanilha: paginaPorPlanilha, mensal: paginaMensal, diario: paginaDiario, carteira: paginaCarteira, planilhas: paginaPlanilhas }[S.pagina] || paginaPainel;
         fn($('conteudo'));
     }
 
@@ -362,7 +370,7 @@
 
     function paginaPainel(el) {
         const d = calcular(contratos());
-        const porUf = resumoPorUf();
+        const porUf = resumoPorUf(d.ref);
         el.innerHTML = `
             <div class="sec-tit">Financeiro <span class="small muted" style="text-transform:none;letter-spacing:0;font-weight:500">— ${esc(descricaoFiltro())}</span></div>
             ${kpisFinanceiros(d.tot)}
@@ -441,23 +449,22 @@
         });
     }
 
-    function resumoPorUf() {
-        const d = calcular(contratos());
-        const base = contratos({ ignorarUf: true });
-        const porUf = Calc.agrupar(base, c => c.arquivo.uf || '');
+    function resumoPor(chave, base, ref) {
         const out = {};
-        Object.entries(porUf).forEach(([uf, lista]) => {
-            const periodos = filtrarPeriodos(Object.keys(Calc.agrupar(lista, c => c.periodo)), S.filtro.periodo);
-            const sel = lista.filter(c => periodos.includes(c.periodo));
+        Object.entries(Calc.agrupar(base, chave)).forEach(([k, lista]) => {
+            const sel = lista.filter(c => filtrarPeriodos([c.periodo], S.filtro.periodo).length);
             const r = Calc.resumir(sel);
-            r.ativosMes = Calc.clientesAtivosNoMes(lista, d.ref.mes);
-            r.atendidosAno = Calc.clientesAtendidosNoAno(lista, d.ref.ano);
-            r.entradaDia = Calc.entradasPorDia(lista, d.ref.mes, S.dataRef).mediaDiaria;
+            r.ativosMes = Calc.clientesAtivosNoMes(lista, ref.mes);
+            r.atendidosAno = Calc.clientesAtendidosNoAno(lista, ref.ano);
+            r.entradaDia = Calc.entradasPorDia(lista, ref.mes, S.dataRef).mediaDiaria;
             r.corte = Calc.ateCorte(sel, S.filtro.corte);
-            out[uf] = r;
+            r.ultimo = sel.reduce((m, c) => c.inicio <= S.dataRef && (!m || c.inicio > m) ? c.inicio : m, null);
+            out[k] = r;
         });
         return out;
     }
+
+    const resumoPorUf = ref => resumoPor(c => c.arquivo.uf || '', contratos({ ignorarUf: true }), ref);
 
     const METRICAS = [
         { id: 'emprestado', nome: 'Emprestado', v: r => r.totalEmprestado, f: moeda },
@@ -541,8 +548,8 @@
     }
 
     function paginaRegiao(el) {
-        const porUf = resumoPorUf();
         const d = calcular(contratos());
+        const porUf = resumoPorUf(d.ref);
         const ufs = Object.keys(porUf).sort((a, b) => porUf[b].totalEmprestado - porUf[a].totalEmprestado);
         const somaRegiao = REGIOES.map(rg => {
             const rs = rg.ufs.filter(u => porUf[u]).map(u => porUf[u]);
@@ -591,6 +598,109 @@
             <div class="nota">O mapa e esta tabela mostram todos os estados, mesmo com um estado escolhido no filtro (ele fica contornado no mapa). Base e período do filtro valem aqui.</div>`;
         ligarMapa(el, porUf);
         el.querySelectorAll('tr[data-uf]').forEach(tr => tr.addEventListener('click', () => { S.filtro.uf = tr.dataset.uf; S.pagina = 'painel'; render(); }));
+    }
+
+    function arquivosDoFiltro() {
+        return S.arquivos.filter(a => !S.filtro.uf || a.uf === S.filtro.uf);
+    }
+
+    function paginaPorPlanilha(el) {
+        const aberta = planilhaAberta();
+        if (aberta) return relatorioDaPlanilha(el, aberta);
+        const d = calcular(contratos()), t = d.tot;
+        const por = resumoPor(c => c.arquivo.id, contratos(), d.ref);
+        const linhas = arquivosDoFiltro().map(a => ({ a, r: por[a.id] })).sort((x, y) => (y.r ? y.r.totalEmprestado : 0) - (x.r ? x.r.totalEmprestado : 0));
+        const corte = Calc.ateCorte(d.lista, S.filtro.corte);
+        el.innerHTML = `
+            <div class="sec-tit">Relatório por planilha <span class="small muted" style="text-transform:none;letter-spacing:0;font-weight:500">— ${esc(descricaoFiltro())} · clique na linha para abrir o relatório completo</span></div>
+            <div class="tablewrap">
+                <table class="t">
+                    <thead><tr>
+                        <th>Planilha</th><th>UF</th><th class="num">Contratos</th><th class="num">Ticket médio</th><th class="num">Emprestado</th><th class="num">Previsto</th><th class="num">Recebido</th>
+                        <th class="num">Lucro real</th><th class="num">Saldo aberto</th><th class="num">Inadimpl.</th><th class="num">Vermelhos</th><th class="num">Valor perdido</th>
+                        <th class="num">Ativos ${per(d.ref.mes)}</th><th class="num">Entrada/dia</th><th class="num sel">Emprest. até dia ${S.filtro.corte}</th><th>Último contrato</th><th class="num">Conferir</th>
+                    </tr></thead>
+                    <tbody>
+                        ${linhas.map(({ a, r }) => `
+                        <tr class="click" data-planilha="${a.id}" tabindex="0" title="${esc(a.nome)}">
+                            <td style="max-width: 280px; overflow: hidden; text-overflow: ellipsis;"><b>${esc(nomeCurto(a.nome))}</b></td><td>${a.uf || '—'}</td>
+                            ${r ? `<td class="num">${int(r.contratos)}</td><td class="num">${moeda(r.ticketMedio)}</td><td class="num">${moeda(r.totalEmprestado)}</td><td class="num">${moeda(r.totalPrevisto)}</td><td class="num">${moeda(r.totalPago)}</td>
+                            <td class="num ${sinal(r.totalLucro)}">${moeda(r.totalLucro)}</td><td class="num">${moeda(r.totalSaldoAberto)}</td><td class="num ${r.taxaInadimplencia > .1 ? 'neg' : ''}">${pct(r.taxaInadimplencia)}</td>
+                            <td class="num">${int(r.vermelhos)}</td><td class="num ${sinal(r.valorPerdido)}">${moeda(r.valorPerdido)}</td>
+                            <td class="num">${int(r.ativosMes)}</td><td class="num">${moeda(r.entradaDia)}</td><td class="num sel">${moeda(r.corte.emprestado)}</td><td>${r.ultimo ? data(r.ultimo) : '—'}</td>` : '<td colspan="14" class="muted">Sem contratos neste filtro</td>'}
+                            <td class="num">${a.alertas.length ? `<span class="pill wa">${int(a.alertas.length)}</span>` : '—'}</td>
+                        </tr>`).join('')}
+                        <tr class="tot">
+                            <td>Total (${int(linhas.length)} planilhas)</td><td></td><td class="num">${int(t.contratos)}</td><td class="num">${moeda(t.ticketMedio)}</td><td class="num">${moeda(t.totalEmprestado)}</td><td class="num">${moeda(t.totalPrevisto)}</td><td class="num">${moeda(t.totalPago)}</td>
+                            <td class="num">${moeda(t.totalLucro)}</td><td class="num">${moeda(t.totalSaldoAberto)}</td><td class="num">${pct(t.taxaInadimplencia)}</td>
+                            <td class="num">${int(t.vermelhos)}</td><td class="num">${moeda(t.valorPerdido)}</td>
+                            <td class="num">${int(t.ativosMes)}</td><td class="num">${moeda(d.entradas.mediaDiaria)}</td><td class="num">${moeda(corte.emprestado)}</td><td></td>
+                            <td class="num">${int(linhas.reduce((s, x) => s + x.a.alertas.length, 0))}</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+            <div class="nota">Os filtros de estado, base, período e fechamento valem aqui. "Conferir" conta as células suspeitas do arquivo inteiro. O cliente que aparece em mais de uma planilha conta uma vez só no total de ativos.</div>`;
+        const abrir = id => { S.planilha = id; render(); $('conteudo').scrollTop = 0; };
+        el.querySelectorAll('tr[data-planilha]').forEach(tr => {
+            tr.onclick = () => abrir(tr.dataset.planilha);
+            tr.onkeydown = e => { if (e.key === 'Enter') abrir(tr.dataset.planilha); };
+        });
+    }
+
+    function relatorioDaPlanilha(el, a) {
+        const d = calcular(contratos());
+        const opcoes = arquivosDoFiltro().sort((x, y) => nomeCurto(x.nome).localeCompare(nomeCurto(y.nome), 'pt-BR'));
+        const pos = opcoes.indexOf(a), linhas = d.porMes.slice().reverse();
+        el.innerHTML = `
+            <div class="card-h" style="flex-wrap: wrap; margin-bottom: 16px;">
+                <button class="btn" type="button" id="plVoltar">← Todas as planilhas</button>
+                <select class="ctl" id="plEscolha" aria-label="Planilha" style="flex: 1; min-width: 220px;">${opcoes.map(x => `<option value="${x.id}" ${x === a ? 'selected' : ''}>${esc(nomeCurto(x.nome))}${x.uf ? ' — ' + x.uf : ''}</option>`).join('')}</select>
+                <button class="btn" type="button" id="plAnterior" ${pos < 1 ? 'disabled' : ''}>Anterior</button>
+                <button class="btn" type="button" id="plProxima" ${pos >= opcoes.length - 1 ? 'disabled' : ''}>Próxima</button>
+            </div>
+            ${d.lista.length ? `
+            <div class="sec-tit">Financeiro <span class="small muted" style="text-transform:none;letter-spacing:0;font-weight:500">— ${esc(descricaoFiltro())}</span></div>
+            ${kpisFinanceiros(d.tot)}
+            <div class="sec-tit">Indicadores de fechamento</div>
+            ${kpisFechamento(d)}
+            ${tabelaCortes(d.lista, descricaoFiltro())}
+            <div class="cols-3" style="margin-top: 16px;">
+                <div class="card">
+                    <div class="card-h"><h3>Emprestado × recebido por mês</h3></div>
+                    <div class="legend"><span><i style="background:var(--serie-1)"></i>Emprestado</span><span><i style="background:var(--serie-2)"></i>Recebido</span></div>
+                    <div class="chartbox"><canvas id="chPlanilha" aria-label="Emprestado e recebido por mês"></canvas></div>
+                </div>
+                <div class="card">
+                    <div class="card-h"><h3>Status da carteira</h3><span class="small muted">contratos</span></div>
+                    ${statusHtml(d.tot)}
+                </div>
+            </div>
+            <div class="sec-tit">Mês a mês</div>
+            <div class="tablewrap" style="max-height: 60vh;">
+                <table class="t">
+                    <thead><tr><th>Período</th><th class="num">Contratos</th><th class="num">Emprestado</th><th class="num">Previsto</th><th class="num">Recebido</th><th class="num">Saldo aberto</th><th class="num">Multas</th><th class="num">Lucro real</th><th class="num">Inadimpl.</th><th class="num">Vermelhos</th><th class="num sel">Emprest. até ${S.filtro.corte}</th><th class="num sel">Pago até ${S.filtro.corte}</th></tr></thead>
+                    <tbody>${linhas.map(x => `<tr>
+                        <td>${per(x.p)}</td><td class="num">${int(x.r.contratos)}</td><td class="num">${moeda(x.r.totalEmprestado)}</td><td class="num">${moeda(x.r.totalPrevisto)}</td><td class="num">${moeda(x.r.totalPago)}</td><td class="num">${moeda(x.r.totalSaldoAberto)}</td>
+                        <td class="num">${moeda(x.r.totalMultas)}</td><td class="num ${sinal(x.r.totalLucro)}">${moeda(x.r.totalLucro)}</td><td class="num">${pct(x.r.taxaInadimplencia)}</td><td class="num">${int(x.r.vermelhos)}</td><td class="num sel">${moeda(x.corte.emprestado)}</td><td class="num sel">${moeda(x.corte.pago)}</td>
+                    </tr>`).join('')}</tbody>
+                </table>
+            </div>` : '<div class="card muted">Esta planilha não tem contratos no filtro escolhido.</div>'}
+            ${a.alertas.length ? `
+            <div class="sec-tit">Conferir nesta planilha (${int(a.alertas.length)})</div>
+            <div class="tablewrap" style="max-height: 360px;">
+                <table class="t"><thead><tr><th>Aba</th><th>Célula</th><th>O que parece errado</th></tr></thead>
+                <tbody>${a.alertas.map(x => `<tr><td>${esc(x.aba)}</td><td>${esc(x.celula)}</td><td>${esc(x.motivo)}</td></tr>`).join('')}</tbody></table>
+            </div>` : ''}`;
+        const ir = id => { S.planilha = id; render(); $('conteudo').scrollTop = 0; };
+        $('plVoltar').onclick = () => ir('');
+        $('plEscolha').onchange = e => ir(e.target.value);
+        $('plAnterior').onclick = () => ir(opcoes[pos - 1].id);
+        $('plProxima').onclick = () => ir(opcoes[pos + 1].id);
+        grafico('chPlanilha', 'bar', d.grafico.map(x => per(x.p)), [
+            { label: 'Emprestado', data: d.grafico.map(x => x.r.totalEmprestado), cor: '--serie-1' },
+            { label: 'Recebido', data: d.grafico.map(x => x.r.totalPago), cor: '--serie-2' }
+        ], moeda, moedaCurta);
     }
 
     function paginaMensal(el) {
@@ -796,7 +906,8 @@
     function exportarExcel() {
         const k = S.filtro.corte;
         const escopos = [{ nome: 'TOTAL', uf: '', base: contratos() }];
-        if (!S.filtro.uf) {
+        const aberta = planilhaAberta();
+        if (!S.filtro.uf && !aberta) {
             const porUf = Calc.agrupar(contratos(), c => c.arquivo.uf || '');
             Object.keys(porUf).sort().forEach(uf => escopos.push({ nome: uf ? `${uf} - ${nomeUf(uf)}` : 'Sem estado', uf, base: porUf[uf] }));
         }
@@ -809,6 +920,11 @@
         const wsR = aba(cabR, linR, [null, null, FMT_MOEDA, FMT_MOEDA, FMT_MOEDA, FMT_MOEDA, FMT_MOEDA, FMT_MOEDA, FMT_MOEDA, FMT_MOEDA, FMT_MOEDA, FMT_MOEDA, null, null, FMT_PCT, FMT_PCT, null, FMT_MOEDA, null, null, FMT_MOEDA], cabR.map(h => Math.max(14, h.length + 2)));
         XLSX.utils.sheet_add_aoa(wsR, [[], [`Filtro: ${descricaoFiltro()}`], [`Dados até: ${data(S.dataRef)}`], [`Fechamento: até dia ${k}`]], { origin: -1 });
         XLSX.utils.book_append_sheet(wb, wsR, 'Resumo');
+
+        const porPl = resumoPor(c => c.arquivo.id, contratos(), ref);
+        const cabP = ['Planilha', 'Estado', 'Qtd Contratos', 'Ticket Médio', 'Total Emprestado', 'Total Previsto', 'Total Recebido', 'Saldo em Aberto', 'Multas', 'Lucro Real', `Emprest. (até dia ${k})`, `Pago (até dia ${k})`, 'Contratos Vencidos', 'Inadimplentes', 'Taxa Inadimplência', 'Vermelhos', 'Valor Perdido (Vermelhos)', `Clientes Ativos ${per(ref.mes)}`, `Entrada Média/Dia ${per(ref.mes)}`, 'Último Contrato', 'Células a Conferir'];
+        const linP = S.arquivos.filter(a => porPl[a.id]).map(a => { const x = porPl[a.id]; return [nomeCurto(a.nome), a.uf, x.contratos, x.ticketMedio, x.totalEmprestado, x.totalPrevisto, x.totalPago, x.totalSaldoAberto, x.totalMultas, x.totalLucro, x.corte.emprestado, x.corte.pago, x.vencidos, x.inadimplentes, x.taxaInadimplencia, x.vermelhos, x.valorPerdido, x.ativosMes, x.entradaDia, x.ultimo, a.alertas.length]; }).sort((a, b) => b[4] - a[4]);
+        XLSX.utils.book_append_sheet(wb, aba(cabP, linP, [null, null, null, ...Array(9).fill(FMT_MOEDA), null, null, FMT_PCT, null, FMT_MOEDA, null, FMT_MOEDA, FMT_DATA, null], [44, 8].concat(cabP.slice(2).map(h => Math.max(14, h.length + 2)))), 'Por planilha');
 
         const dias = [...new Set(CORTES_FIXOS.concat(k))].sort((a, b) => a - b);
         const cabC = ['Estado', 'Período'].concat(...dias.map(x => [`Contratos até ${x}`, `Emprest. até ${x}`, `Previsto até ${x}`, `Pago até ${x}`, `Lucro até ${x}`]));
@@ -840,7 +956,8 @@
         XLSX.utils.book_append_sheet(wb, aba(cabK, d0.lista.slice().sort((a, b) => a.inicio - b.inicio).map(linhaK), fmtK, largK), 'Contratos');
 
         const partes = ['Fechamento', data(S.dataRef).replace(/\//g, '-'), `dia${k}`];
-        if (S.filtro.uf) partes.push(S.filtro.uf);
+        if (aberta) partes.push(nomeCurto(aberta.nome).replace(/[\\/:*?"<>|]/g, '-'));
+        else if (S.filtro.uf) partes.push(S.filtro.uf);
         if (S.filtro.periodo) partes.push(S.filtro.periodo.replace('ano:', ''));
         XLSX.writeFile(wb, partes.join('_') + '.xlsx', { compression: true });
     }
@@ -848,7 +965,7 @@
     function ligarEventos() {
         document.addEventListener('click', e => {
             const pg = e.target.closest('[data-pg]');
-            if (pg) { S.pagina = pg.dataset.pg; localStorage.setItem('pagina', S.pagina); S.busca = ''; render(); $('conteudo').scrollTop = 0; return; }
+            if (pg) { S.pagina = pg.dataset.pg; localStorage.setItem('pagina', S.pagina); S.busca = ''; S.planilha = ''; render(); $('conteudo').scrollTop = 0; return; }
             const m = e.target.closest('[data-metrica]');
             if (m) { S.metricaMapa = m.dataset.metrica; render(); }
         });

@@ -10,6 +10,7 @@ Abra o site e envie as planilhas Excel (uma por estado, com as abas **Planilha A
 
 - **Painel**: financeiro, indicadores de fechamento (contratos, ticket médio, inadimplência, valor perdido, clientes atendidos no ano, clientes ativos no mês, entrada por dia), comparativo dos dias de corte, gráficos e mapa.
 - **Por região**: mapa do Brasil por estado e totais por região.
+- **Por planilha**: comparativo de todos os arquivos; clicando em um, abre o relatório completo só dele (e o Excel sai só com ele).
 - **Por mês**, **Entradas por dia**, **Carteira e inadimplência**, **Planilhas**.
 - **Extrair em Excel**: resumo, fechamento por dia de corte, por mês, por dia, inadimplentes, clientes ativos e contratos.
 
