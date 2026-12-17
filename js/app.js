@@ -10,6 +10,13 @@
         PA: 'para', PB: 'paraiba', PR: 'parana', PE: 'pernambuco', PI: 'piaui', RJ: 'rio de janeiro', RN: 'rio grande do norte',
         RS: 'rio grande do sul', RO: 'rondonia', RR: 'roraima', SC: 'santa catarina', SP: 'sao paulo', SE: 'sergipe', TO: 'tocantins'
     };
+    const CIDADES_UF = {
+        'rio branco': 'AC', maceio: 'AL', macapa: 'AP', manaus: 'AM', salvador: 'BA', fortaleza: 'CE', brasilia: 'DF', vitoria: 'ES',
+        goiania: 'GO', 'sao luis': 'MA', cuiaba: 'MT', 'campo grande': 'MS', minas: 'MG', 'belo horizonte': 'MG', belem: 'PA',
+        'joao pessoa': 'PB', curitiba: 'PR', recife: 'PE', teresina: 'PI', rio: 'RJ', riodejaneiro: 'RJ', natal: 'RN',
+        'porto alegre': 'RS', 'porto velho': 'RO', 'boa vista': 'RR', florianopolis: 'SC', aracaju: 'SE', palmas: 'TO'
+    };
+    const VERSAO_LEITOR = 2;
     const REGIOES = [
         { nome: 'Norte', ufs: ['AC', 'AP', 'AM', 'PA', 'RO', 'RR', 'TO'] },
         { nome: 'Nordeste', ufs: ['AL', 'BA', 'CE', 'MA', 'PB', 'PE', 'PI', 'RN', 'SE'] },
@@ -76,6 +83,8 @@
         const norm = ' ' + nomeArquivo.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z]+/g, ' ') + ' ';
         const porNome = Object.entries(NOMES_UF).sort((a, b) => b[1].length - a[1].length).find(([, n]) => norm.includes(' ' + n + ' '));
         if (porNome) return porNome[0];
+        const cidade = Object.keys(CIDADES_UF).sort((a, b) => b.length - a.length).find(c => norm.includes(' ' + c + ' '));
+        if (cidade) return CIDADES_UF[cidade];
         const sigla = (nomeArquivo.match(/\b[A-Z]{2}\b/g) || []).find(s => NOMES_UF[s]);
         return sigla || '';
     }
@@ -104,29 +113,44 @@
         limpar() { return this.op('readwrite', s => s.clear()); }
     };
 
-    async function adicionarArquivos(files) {
+    function progresso(texto) {
+        $('loading').textContent = texto;
         $('loading').classList.add('on');
-        try {
-            for (const file of Array.from(files)) {
+        return new Promise(ok => setTimeout(ok, 30));
+    }
+
+    async function adicionarArquivos(files) {
+        const lista = Array.from(files);
+        const falhas = [];
+        let semGuardar = false;
+        for (const [i, file] of lista.entries()) {
+            await progresso(`Lendo planilha ${i + 1} de ${lista.length}…`);
+            try {
                 const buffer = await file.arrayBuffer();
                 const nome = file.name.replace(/\.[^/.]+$/, '').replace(/\.xlsb$/i, '');
                 const existente = S.arquivos.find(a => a.nome === nome);
-                const reg = { id: existente ? existente.id : 'a' + Date.now() + Math.random().toString(36).slice(2, 7), nome, uf: existente ? existente.uf : detectarUf(nome), buffer };
+                const reg = { id: existente ? existente.id : 'a' + Date.now() + Math.random().toString(36).slice(2, 7), nome, uf: (existente && existente.uf) || detectarUf(nome), buffer };
                 carregarArquivo(reg);
-                try { await DB.salvar(reg); } catch (e) { console.warn('Não foi possível guardar a planilha no navegador', e); }
+                try { await DB.salvar(reg); } catch (e) { semGuardar = true; console.warn('Não foi possível guardar a planilha no navegador', e); }
+            } catch (e) {
+                console.error(file.name, e);
+                falhas.push(`${file.name} (${e.message})`);
             }
-        } catch (e) {
-            console.error(e);
-            alertaErro('Não consegui ler uma das planilhas: ' + e.message);
         }
         $('loading').classList.remove('on');
         aposCarregar();
+        if (falhas.length) alertaErro(`${lista.length - falhas.length} de ${lista.length} planilhas lidas. Não consegui ler: ${falhas.join('; ')}`);
+        if (semGuardar) alertaErro('O navegador não guardou todas as planilhas (falta de espaço). Elas somem ao fechar a página.');
     }
 
+    // A leitura fica guardada junto do arquivo para a página abrir rápido; muda VERSAO_LEITOR, relê tudo.
     function carregarArquivo(reg) {
-        const arquivo = { id: reg.id, nome: reg.nome, uf: reg.uf };
-        arquivo.contratos = Calc.lerPlanilha(reg.buffer, arquivo);
+        const relido = !reg.leitura || reg.leitura.versao !== VERSAO_LEITOR;
+        if (relido) reg.leitura = { versao: VERSAO_LEITOR, ...Calc.lerPlanilha(reg.buffer, null) };
+        const arquivo = { id: reg.id, nome: reg.nome, uf: reg.uf, alertas: reg.leitura.alertas };
+        arquivo.contratos = reg.leitura.contratos.map(c => ({ ...c, arquivo }));
         S.arquivos = S.arquivos.filter(a => a.id !== reg.id).concat(arquivo);
+        return relido;
     }
 
     function aposCarregar() {
@@ -696,6 +720,7 @@
 
     function paginaPlanilhas(el) {
         const ufsOpcoes = sel => `<option value="">— escolher —</option>` + window.MAPA_BR.ESTADOS.slice().sort((a, b) => a.uf.localeCompare(b.uf)).map(e => `<option value="${e.uf}" ${sel === e.uf ? 'selected' : ''}>${e.uf} — ${esc(e.nome)}</option>`).join('');
+        const paraConferir = S.arquivos.flatMap(a => a.alertas.map(x => ({ nome: a.nome, ...x })));
         el.innerHTML = `
             <div class="drop" id="drop" style="padding: 28px;">
                 <b>Adicionar planilhas</b>
@@ -721,6 +746,15 @@
                     </tbody>
                 </table>
             </div>
+            ${paraConferir.length ? `
+            <div class="sec-tit">Conferir na planilha (${int(paraConferir.length)})</div>
+            <div class="nota" style="margin: 0 0 8px;">O painel não altera esses valores: corrija no Excel e envie o arquivo de novo.</div>
+            <div class="tablewrap" style="max-height: 420px; overflow: auto;">
+                <table class="t">
+                    <thead><tr><th>Arquivo</th><th>Aba</th><th>Célula</th><th>O que parece errado</th></tr></thead>
+                    <tbody>${paraConferir.map(x => `<tr><td>${esc(x.nome)}</td><td>${esc(x.aba)}</td><td>${esc(x.celula)}</td><td>${esc(x.motivo)}</td></tr>`).join('')}</tbody>
+                </table>
+            </div>` : ''}
             <div class="nota">As planilhas ficam guardadas só neste navegador (nada é enviado para a internet). O estado de cada arquivo define onde ele aparece no mapa.</div>
             ${S.arquivos.length ? '<button class="btn danger" id="limparTudo" style="margin-top: 16px;">Remover todas as planilhas</button>' : ''}`;
         ligarDrop();
@@ -852,8 +886,15 @@
         ligarEventos();
         try {
             const salvos = await DB.todos();
-            (salvos || []).forEach(reg => { try { carregarArquivo(reg); } catch (e) { console.error('Planilha guardada ilegível', reg.nome, e); } });
+            for (const [i, reg] of (salvos || []).entries()) {
+                try {
+                    if (!reg.leitura || reg.leitura.versao !== VERSAO_LEITOR) await progresso(`Lendo planilha ${i + 1} de ${salvos.length}…`);
+                    if (!reg.uf) reg.uf = detectarUf(reg.nome);
+                    if (carregarArquivo(reg)) await DB.salvar(reg);
+                } catch (e) { console.error('Planilha guardada ilegível', reg.nome, e); }
+            }
         } catch (e) { console.warn('Sem armazenamento local', e); }
+        $('loading').classList.remove('on');
         aposCarregar();
     }
 

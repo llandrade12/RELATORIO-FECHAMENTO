@@ -12,6 +12,16 @@
 
     const STATUS = ['ATIVO', 'VERDE', 'AMARELADO', 'COBRAR', 'CLIENTE EM ACORDO', 'NÃO EMPRESTAR', 'QUITADO'];
 
+    // Aceita tropeços de digitação sem ambiguidade: 19/04//2026, 05/042026, 1411/2026, 11/03/2026+
+    function dataDigitada(txt) {
+        const partes = txt.split('/').map(p => p.replace(/\D/g, '')).filter(Boolean);
+        const n = partes.join('');
+        const [d, m, a] = partes.length === 3 ? partes : (n.length === 8 ? [n.slice(0, 2), n.slice(2, 4), n.slice(4)] : []);
+        if (!a || a.length !== 4) return null;
+        const dt = new Date(+a, m - 1, +d);
+        return dt.getMonth() === m - 1 && dt.getDate() === +d ? dt : null;
+    }
+
     function parseExcelDate(val) {
         if (!val) return null;
         try {
@@ -21,10 +31,7 @@
                 if (d) return new Date(d.y, d.m - 1, d.d);
             }
             if (typeof val === 'string') {
-                if (val.includes('/')) {
-                    const p = val.split('/');
-                    if (p.length === 3) return new Date(p[2], p[1] - 1, p[0]);
-                }
+                if (val.includes('/')) return dataDigitada(val);
                 const d = new Date(val);
                 if (!isNaN(d.getTime())) return d;
             }
@@ -57,13 +64,39 @@
         return 'ATIVO';
     }
 
-    function extrairContratos(rows, arquivo, base) {
+    const ehSerialData = v => typeof v === 'number' && v > 36526 && v < 55000;
+
+    // Linhas coladas sem a coluna "Telefone/referência": da Data inicial em diante tudo fica uma coluna à esquerda.
+    function realinhar(row) {
+        if (!ehSerialData(row[3]) || !ehSerialData(row[4]) || typeof row[5] !== 'number' || row[5] >= 36526) return row;
+        return [row[0], row[1], row[2], '', row[3], row[4], row[5], row[6], row[7], row[8], row[9], '', '', row[10], ...row.slice(14)];
+    }
+
+    function conferirLinha(row, linha, aba, inicio, alertas) {
+        const anotar = (coluna, motivo) => alertas.push({ aba, celula: coluna + linha, motivo });
+        const temCliente = String(row[COL.CLIENTE] || '').trim() || String(row[COL.CPF] || '').trim();
+        const emprestado = getNum(row[COL.EMPRESTIMO]);
+        if (!inicio) {
+            if (temCliente && emprestado) anotar('E', `data inicial ilegível (“${row[COL.DATA_INICIAL]}”): contrato fora das contas`);
+            return;
+        }
+        const limite = new Date();
+        limite.setDate(limite.getDate() + 7);
+        if (inicio.getFullYear() < 2015 || inicio > limite) anotar('E', `data inicial improvável (${inicio.toLocaleDateString('pt-BR')})`);
+        if (!temCliente && emprestado) anotar('A', 'empréstimo sem cliente e sem CPF');
+        const teto = Math.max(emprestado * 10, 10000);
+        if (getNum(row[COL.TOTAL_PAGAR]) > teto) anotar('J', 'total a pagar muito acima do empréstimo');
+        if (getNum(row[COL.VALOR_PAGO]) > teto) anotar('K', 'valor pago muito acima do empréstimo');
+    }
+
+    function extrairContratos(rows, arquivo, base, alertas = []) {
         const hoje = new Date();
         const contratos = [];
         for (let i = 1; i < rows.length; i++) {
-            const row = rows[i];
-            if (!row || row.length < 5) continue;
+            if (!rows[i] || rows[i].length < 5) continue;
+            const row = realinhar(rows[i]);
             const inicio = parseExcelDate(row[COL.DATA_INICIAL]);
+            conferirLinha(row, i + 1, base === 'atual' ? 'Planilha Atual' : 'Historico', inicio, alertas);
             if (!inicio) continue;
 
             const emprestado = getNum(row[COL.EMPRESTIMO]);
@@ -105,14 +138,27 @@
         return contratos;
     }
 
+    // A área usada de algumas abas vai até a coluna XFD ou a linha 1.048.576 só por causa de formatação;
+    // ler tudo isso estoura a memória do navegador. Lê só A:R, até a última linha com data.
+    function linhasDaAba(ws) {
+        if (!ws || !ws['!ref']) return [];
+        const valor = (col, r) => ws[col + r] && ws[col + r].v !== undefined && ws[col + r].v !== '';
+        let ultima = XLSX.utils.decode_range(ws['!ref']).e.r + 1;
+        while (ultima > 1 && !valor('D', ultima) && !valor('E', ultima)) ultima--;
+        return XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', range: `A1:R${ultima}` });
+    }
+
     function lerPlanilha(arrayBuffer, arquivo) {
-        const wb = XLSX.read(new Uint8Array(arrayBuffer), { type: 'array' });
-        const ler = (nome, base) => {
-            const aba = wb.SheetNames.find(n => n.trim().toLowerCase() === nome);
-            if (!aba) return [];
-            return extrairContratos(XLSX.utils.sheet_to_json(wb.Sheets[aba], { header: 1, defval: '' }), arquivo, base);
-        };
-        return ler(ABAS.atual, 'atual').concat(ler(ABAS.historico, 'historico'));
+        const bytes = new Uint8Array(arrayBuffer);
+        const nomes = XLSX.read(bytes, { type: 'array', bookSheets: true }).SheetNames;
+        const achar = nome => nomes.find(n => n.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase() === nome);
+        const abas = { atual: achar(ABAS.atual), historico: achar(ABAS.historico) };
+        const usadas = Object.values(abas).filter(Boolean);
+        if (!usadas.length) throw new Error('não tem as abas "Planilha Atual" nem "Historico"');
+        const wb = XLSX.read(bytes, { type: 'array', sheets: usadas, cellFormula: false, cellHTML: false, cellText: false });
+        const alertas = [];
+        const ler = base => abas[base] ? extrairContratos(linhasDaAba(wb.Sheets[abas[base]]), arquivo, base, alertas) : [];
+        return { contratos: ler('atual').concat(ler('historico')), alertas };
     }
 
     function vazio() {
